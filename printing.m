@@ -1,6 +1,8 @@
 % 6-Axis Collaborative 3D Printing
 % Full Simulation: Approach (joint space) -> Printing (task space) -> Return (joint space)
-clear all;
+% Usage:  printing                      -> project contour (lines + arcs)
+%         printing([0 0; 8 0; 8 8; 0 8]) -> custom N x 2 waypoints (cm, straight lines)
+function printing(custom_waypoints)
 clc;
 close all;
 
@@ -12,10 +14,10 @@ R06_des = [1  0  0;
            0 -1  0;
            0  0 -1];
 
-N  = 20;                         % Sampling frequency (Hz)
+N  = 3;                          % Sampling frequency (Hz), same as Part 1
 Ts = 1/N;
-Tf_app = 2.0;  t_app = 0:Ts:Tf_app;
-Tf_seg = 1.5;  t_seg = 0:Ts:Tf_seg;
+Tf_app = 3.0;  t_app = 0:Ts:Tf_app;
+Tf_seg = 3.0;  t_seg = 0:Ts:Tf_seg;
 
 % Joint limits (rad)
 q_min = [-pi; -2*pi/3; -5*pi/12; -2*pi; -2*pi/3; -2*pi];
@@ -47,6 +49,18 @@ segments = {
     'line', O,            P,   [];
     'line', P,            Q,   [];
 };
+
+% Human-Robot Interaction: operator-defined waypoints replace the contour
+if nargin > 0
+    assert(size(custom_waypoints,2) == 2 && size(custom_waypoints,1) >= 2, ...
+        'Waypoints must be an N x 2 matrix with N >= 2');
+    W = custom_waypoints;
+    if any(W(end,:) ~= W(1,:)), W = [W; W(1,:)]; end   % close the contour
+    segments = cell(size(W,1)-1, 4);
+    for k = 1:size(W,1)-1
+        segments(k,:) = {'line', W(k,:), W(k+1,:), []};
+    end
+end
 
 %% 2. BUILD PRINTING TRAJECTORY (TASK SPACE) & SOLVE IKP
 X_p = []; Y_p = []; Z_p = [];
@@ -88,8 +102,20 @@ q_ret = q_end  + (q_home  - q_end)  * s_app;
 q_total = [q_app, q_print(:,2:end), q_ret(:,2:end)];
 t_total = (0:size(q_total,2)-1) * Ts;
 
-%% 4. 3D SIMULATION (ALL 6 JOINTS AS 6 DISTINCT VISUAL NODES)
-figure('Color','w','Name','6-Axis Robot Simulation (6 Distinct Joint Nodes)');
+%% VALIDATION: IKP -> DKP, and joint limits
+err = zeros(1,numel(X_p));
+for i = 1:numel(X_p)
+    pts = fk_points(q_print(:,i), r1, d3, r4, r7);
+    err(i) = norm(pts(:,8) - [X_p(i); Y_p(i); Z_p(i)]);
+end
+fprintf('Max position error: %.2e cm\n', max(err));
+fprintf('q at first contour point (deg): '); fprintf('%.2f  ', rad2deg(q_print(:,1))); fprintf('\n');
+assert(max(err) < 1e-6, 'Point out of reach');
+assert(all(all(q_total >= q_min & q_total <= q_max)), 'Joint limit violated');
+
+% 4. 3D SIMULATION 
+fig = figure('Color','w','Name','6-Axis Robot Simulation (6 Distinct Joint Nodes)');
+light_theme(fig);
 Xee = zeros(1, size(q_total,2));
 Yee = zeros(1, size(q_total,2));
 
@@ -111,7 +137,6 @@ for i = 1:size(q_total,2)
     Xee(i) = pts(1, end);
     Yee(i) = pts(2, end);
 
-    if mod(i,2) ~= 1 && i ~= size(q_total,2), continue; end
 
     % --- Display-only node positions so all 6 joints are separated ---
     p_draw = pts;
@@ -124,9 +149,9 @@ for i = 1:size(q_total,2)
     u_tool = pts(:,8) - pts(:,7);
     u_tool = u_tool / max(norm(u_tool), 1e-6);
 
-    p_draw(:,5) = pts(:,5) - 10 * u_forearm; % J4 shifted back along forearm
-    p_draw(:,6) = pts(:,6);                  % J5 at exact wrist center
-    p_draw(:,7) = pts(:,7) + 12 * u_tool;    % J6 shifted down along tool axis
+    p_draw(:,5) = pts(:,5) - 10 * u_forearm; 
+    p_draw(:,6) = pts(:,6);                  
+    p_draw(:,7) = pts(:,7) + 12 * u_tool;    
 
     clf;
     ax = axes('Color','w','XColor','k','YColor','k','ZColor','k');
@@ -166,19 +191,24 @@ for i = 1:size(q_total,2)
     end
     title(ax, sprintf('%s | t = %.2f s', phase, t_total(i)), 'Color', 'k');
     drawnow;
+    pause(0.05);
 end
-%% 5. PAGE 1: JOINT POSITIONS (ALL 6 JOINTS)
+% 5. PAGE 1: JOINT POSITIONS 
 q_deg  = rad2deg(q_total);
 qd_deg = zeros(size(q_deg));
 for j = 1:6
     qd_deg(j,:) = gradient(q_deg(j,:), Ts);
 end
 
-figure('Color','w','Name','Joint Positions (Page 1)');
+fig = figure('Color','w','Name','Joint Positions (Page 1)');
+light_theme(fig);
 for j = 1:6
     subplot(3,2,j);
     plot(t_total, q_deg(j,:), 'b-', 'LineWidth', 1.4); hold on;
-    yline(rad2deg(q_min(j)), 'k--'); yline(rad2deg(q_max(j)), 'k--');
+    yline(rad2deg(q_min(j)), 'r--', 'LineWidth', 1.2);
+    yline(rad2deg(q_max(j)), 'r--', 'LineWidth', 1.2);
+    margin = 0.1 * rad2deg(q_max(j) - q_min(j));
+    ylim([rad2deg(q_min(j)) - margin, rad2deg(q_max(j)) + margin]);
     grid on;
     title(sprintf('Joint %d', j));
     ylabel(sprintf('\\theta_%d (deg)', j));
@@ -186,8 +216,9 @@ for j = 1:6
 end
 sgtitle('Joint Positions: Approach, Printing & Return');
 
-%% 6. PAGE 2: JOINT VELOCITIES (ALL 6 JOINTS)
-figure('Color','w','Name','Joint Velocities (Page 2)');
+% 6. PAGE 2: JOINT VELOCITIES 
+fig = figure('Color','w','Name','Joint Velocities (Page 2)');
+light_theme(fig);
 for j = 1:6
     subplot(3,2,j);
     plot(t_total, qd_deg(j,:), 'r-', 'LineWidth', 1.4);
@@ -198,14 +229,38 @@ for j = 1:6
 end
 sgtitle('Joint Velocities: Approach, Printing & Return');
 
-%% 7. COMPLETE XY END-EFFECTOR TRAJECTORY
-figure('Color','w','Name','XY Trajectory');
+% 7. COMPLETE XY END-EFFECTOR TRAJECTORY
+fig = figure('Color','w','Name','XY Trajectory');
+light_theme(fig);
 plot(Xee, Yee, 'LineWidth', 1.5);
 axis equal; grid on;
 xlabel('X (cm)'); ylabel('Y (cm)');
 title('Complete End-Effector XY Trajectory');
 
-%% ==================== HELPER FUNCTIONS ====================
+% 8. END-EFFECTOR SPEED NORM
+Zee = zeros(1, size(q_total,2));
+for i = 1:size(q_total,2)
+    pts = fk_points(q_total(:,i), r1, d3, r4, r7);
+    Zee(i) = pts(3, end);
+end
+speed = sqrt(gradient(Xee,Ts).^2 + gradient(Yee,Ts).^2 + gradient(Zee,Ts).^2);
+
+fig = figure('Color','w','Name','Speed Norm');
+light_theme(fig);
+plot(t_total, speed, 'LineWidth', 1.4); grid on;
+xlabel('Time (s)'); ylabel('Speed (cm/s)');
+title('End-Effector Speed Norm');
+end
+
+% ==================== HELPER FUNCTIONS ====================
+function light_theme(fig)
+    % Forces white plots when MATLAB uses a dark theme (R2025a and later)
+    try
+        theme(fig, 'light');
+    catch
+    end
+end
+
 function pts = fk_points(q, r1, d3, r4, r7)
     % Returns 3x8 matrix: [Base, J1, J2, J3, J4, J5, J6, EE]
     T01 = dh_num(0,     0,  q(1),        r1);
