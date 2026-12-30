@@ -1,10 +1,10 @@
-% Assignment: JR-Cobot Print 6 (Niryo Ned-2) - 6-Axis Collaborative 3D Printing
+% 6-Axis Collaborative 3D Printing
 % Full Simulation: Approach (joint space) -> Printing (task space) -> Return (joint space)
 clear all;
 clc;
 close all;
 
-%% 1. PARAMETERS & GEOMETRY (cm)
+% 1. PARAMETERS & GEOMETRY (cm)
 r1 = 45;  d3 = 25;  r4 = 55;  r7 = 55;
 P0 = [69, -5, 0];                % Part origin (keeps all joints within limits)
 a_tool  = [0; 0; -1];            % Nozzle pointing straight down
@@ -77,7 +77,7 @@ end
 q_print = unwrap(q_print, [], 2);
 
 %% 3. APPROACH & RETURN (JOINT SPACE)
-q_home  = [0; 0; 0; 0; -pi/2; 0];
+q_home = deg2rad([0; -30; 60; 0; 110; 0]);
 q_start = q_print(:,1);
 q_end   = q_print(:,end);
 
@@ -229,7 +229,7 @@ function q = solve_ikp(P, R06, a_tool, r1, d3, r4, r7)
     rho = sqrt(A_w(1)^2 + A_w(2)^2);
     dz  = A_w(3) - r1;
     D   = max(min((rho^2 + dz^2 - d3^2 - r4^2)/(2*d3*r4), 1), -1);
-    q3  = atan2(-sqrt(1 - D^2), D);
+    q3 = atan2(+sqrt(1 - D^2), D);
     q2  = atan2(dz, rho) - atan2(r4*sin(q3), d3 + r4*cos(q3));
 
     R03 = dh_num(0,0,q1,r1) * dh_num(pi/2,0,q2,0) * dh_num(0,d3,q3+pi/2,0);
@@ -238,7 +238,7 @@ function q = solve_ikp(P, R06, a_tool, r1, d3, r4, r7)
     q5 = atan2(sqrt(R36(2,1)^2 + R36(2,2)^2), -R36(2,3));
     if abs(sin(q5)) > 1e-6
         q4 = atan2(-R36(3,3), -R36(1,3));
-        q6 = atan2( R36(2,2), -R36(2,1));
+        q6 = atan2(-R36(1,2), R36(1,1)) - q4;
     else
         q4 = 0;
         q6 = atan2(R36(1,2), R36(1,1));
